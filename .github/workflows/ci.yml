@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: cargo test --verbose
+      - run: cargo run --example two_node_stream
       - run: cargo build --release
       - name: Run live TCP binary tensor streaming tests
         env:

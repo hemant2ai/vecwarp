@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import fit_adapter  # noqa: E402
+import bench_harness  # noqa: E402
 import vw01_client  # noqa: E402
 
 VECWARP_BIN = os.environ.get("VECWARP_BIN")
@@ -78,6 +79,11 @@ class TestVecwarpProtocol(unittest.TestCase):
         finally:
             consumer.terminate()
             consumer.wait(timeout=3)
+
+        # Run full regression-boundary benchmark harness (latency, throughput, RSS, wire ratio)
+        report = bench_harness.run_benchmark(VECWARP_BIN, addr="127.0.0.1:19092", count=100)
+        self.assertGreater(report["throughput_tensors_per_sec"], 100.0)
+        self.assertLess(report["wire_ratio_vs_json"], 0.65)
 
 
 if __name__ == "__main__":

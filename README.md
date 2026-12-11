@@ -15,6 +15,24 @@
 
 ---
 
+## Architecture & Semantic Drift Prevention
+
+```mermaid
+flowchart LR
+  A["Node A (Producer)\nmodel-a-embed"] -->|"VW01 Binary Frame\n(shape + vector_clock + raw f32)"| B["Provenance & Bounds Gate\nsrc_model_id == header.model_id"]
+  B -->|"Mismatch"| E["Fail-Closed Reject"]
+  B -->|"Verified"| C["ProjectionAdapter\n(W*x + b, L2-norm)"]
+  C -->|"VW01 Projected Tensor\n+ adapter_id"| D["Node B (Consumer)\nmodel-b-proj"]
+```
+
+### How `vecwarp` Prevents Semantic Drift
+1. **Fail-Closed Provenance Locking (`src_model_id`):** When loaded with `--adapter adapter.json`, `vecwarp consumer` rejects any incoming `VW01` frame whose `header.model_id` does not match `adapter.src_model_id`, preventing silent cross-model misalignment.
+2. **Held-Out Cosine Gate (`scripts/fit_adapter.py`):** Fits ridge-regression weights `(W, bias)` on paired anchor embeddings and reports `heldout_cosine` before deployment.
+3. **Stamped Response Provenance:** Outgoing frames include `adapter_id` (`src_model_id->dst_model_id`) and updated `vector_clock`.
+*(Without `--adapter`, `ProjectionAdapter::deterministic` is a synthetic transport/dimension benchmark only.)*
+
+---
+
 ## Wire Format (`VW01`)
 
 ```text
@@ -33,9 +51,19 @@
 
 ## Quick Start
 
+### End-to-End Two-Node Rust Example
+```bash
+cargo run --example two_node_stream
+```
+
+### Benchmark & Regression Harness (`scripts/bench_harness.py`)
+Measures `p50_us`, `p95_us`, `throughput_tensors_per_sec`, `consumer_rss_kb`, and `wire_ratio_vs_json` (`VW01` vs JSON), failing on regressions:
 ```bash
 cargo build --release
+python scripts/bench_harness.py --bin ./target/release/vecwarp --count 200 --dim 768
+```
 
+```bash
 # Terminal 1: start consumer node (with --adapter adapter.json or synthetic --in-dim/--out-dim)
 ./target/release/vecwarp consumer --listen 127.0.0.1:9090 --in-dim 768 --out-dim 384
 

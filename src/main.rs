@@ -1,8 +1,5 @@
-mod frame;
-mod project;
-
-use frame::{merge_and_tick_clock, TensorFrame, TensorHeader};
-use project::ProjectionAdapter;
+use vecwarp::frame::{merge_and_tick_clock, TensorFrame, TensorHeader};
+use vecwarp::project::ProjectionAdapter;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::env;
@@ -217,6 +214,34 @@ mod tests {
         let strict_adapter = adapter.with_src_model_id("model-a");
         assert!(strict_adapter.project_l2(&frame.data, "wrong-model").is_err());
         assert!(strict_adapter.project_l2(&frame.data, "model-a").is_ok());
+
+        // Performance & wire-size regression boundary: 100 x 768-D -> 384-D frames
+        let perf_adapter = ProjectionAdapter::deterministic(768, 384);
+        let vec768: Vec<f32> = (0..768).map(|i| (i as f32) * 0.001).collect();
+        let perf_frame = TensorFrame {
+            header: TensorHeader {
+                shape: vec![1, 768],
+                dtype: "f32".to_string(),
+                model_id: "embed-a".to_string(),
+                adapter_id: None,
+                vector_clock: clock.clone(),
+            },
+            data: vec768.clone(),
+        };
+        let t0 = Instant::now();
+        let mut wire_len = 0usize;
+        for _ in 0..100 {
+            let mut b = Vec::with_capacity(4096);
+            perf_frame.write_to(&mut b).unwrap();
+            wire_len = b.len();
+            let dec = TensorFrame::read_from(&mut Cursor::new(&b)).unwrap();
+            let out = perf_adapter.project_l2(&dec.data, &dec.header.model_id).unwrap();
+            assert_eq!(out.len(), 384);
+        }
+        let elapsed_ms = t0.elapsed().as_millis();
+        let json_len = serde_json::to_vec(&json!({"shape": [1, 768], "data": vec768})).unwrap().len();
+        assert!(wire_len * 100 < json_len * 55, "VW01 wire size regression: {wire_len} vs JSON {json_len}");
+        assert!(elapsed_ms < 2000, "100-frame encode/decode/project exceeded 2000ms budget: {elapsed_ms}ms");
 
         let mut local = BTreeMap::new();
         merge_and_tick_clock(&mut local, &clock, "node-b");
