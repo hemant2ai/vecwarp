@@ -1,19 +1,48 @@
 import json
 import os
+import random
 import subprocess
+import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import fit_adapter  # noqa: E402
+
 VECWARP_BIN = os.environ.get("VECWARP_BIN")
 
 
 class TestVecwarpProtocol(unittest.TestCase):
-    def test_peers_config_present(self) -> None:
+    def test_peers_config_and_ridge_adapter_fitter(self) -> None:
         cfg = json.loads((ROOT / "config" / "peers.json").read_text(encoding="utf-8"))
         self.assertEqual(cfg["wire_protocol"], "VW01")
         self.assertEqual(len(cfg["nodes"]), 2)
+
+        # Fit linear alignment adapter from paired 6-D -> 3-D embeddings
+        rng = random.Random(42)
+        true_w = [[rng.uniform(-1.0, 1.0) for _ in range(6)] for _ in range(3)]
+        src = [[rng.uniform(-1.0, 1.0) for _ in range(6)] for _ in range(30)]
+        dst = [[sum(true_w[r][c] * x[c] for c in range(6)) for r in range(3)] for x in src]
+
+        adapter = fit_adapter.fit_ridge_adapter(
+            src, dst, src_model_id="model-a-embed", dst_model_id="model-b-proj", ridge=1e-4
+        )
+        self.assertEqual(adapter["adapter_version"], 1)
+        self.assertGreater(adapter["heldout_cosine"], 0.999)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pairs_path = Path(tmp) / "pairs.json"
+            out_path = Path(tmp) / "adapter.json"
+            pairs_path.write_text(json.dumps({"src": src, "dst": dst}), encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "fit_adapter.py"), "--pairs", str(pairs_path), "--out", str(out_path)],
+                check=True,
+                capture_output=True,
+            )
+            self.assertTrue(out_path.exists())
 
     @unittest.skipUnless(VECWARP_BIN, "Set VECWARP_BIN to run live TCP binary tensor streaming tests")
     def test_live_tcp_tensor_projection_and_wire_savings(self) -> None:

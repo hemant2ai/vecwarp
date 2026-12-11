@@ -11,6 +11,8 @@ pub struct TensorHeader {
     pub shape: Vec<usize>,
     pub dtype: String,
     pub model_id: String,
+    #[serde(default)]
+    pub adapter_id: Option<String>,
     pub vector_clock: BTreeMap<String, u64>,
 }
 

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::io::{BufReader, BufWriter};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::thread;
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ fn handle_peer(
     stream: TcpStream,
     adapter: &ProjectionAdapter,
     node_id: &str,
-    model_id: &str,
+    default_model_id: &str,
 ) {
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
@@ -26,18 +27,23 @@ fn handle_peer(
 
     while let Ok(req) = TensorFrame::read_from(&mut reader) {
         merge_and_tick_clock(&mut local_clock, &req.header.vector_clock, node_id);
-        let projected = match adapter.project_l2(&req.data) {
+        let projected = match adapter.project_l2(&req.data, &req.header.model_id) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("[{node_id}] projection error: {e}");
                 break;
             }
         };
+        let out_model = adapter
+            .dst_model_id
+            .clone()
+            .unwrap_or_else(|| default_model_id.to_string());
         let resp = TensorFrame {
             header: TensorHeader {
                 shape: vec![1, projected.len()],
                 dtype: "f32".to_string(),
-                model_id: model_id.to_string(),
+                model_id: out_model,
+                adapter_id: adapter.adapter_id.clone(),
                 vector_clock: local_clock.clone(),
             },
             data: projected,
@@ -48,13 +54,16 @@ fn handle_peer(
     }
 }
 
-fn run_consumer(listen: &str, in_dim: usize, out_dim: usize, node_id: &str, model_id: &str) {
+fn run_consumer(listen: &str, adapter: ProjectionAdapter, node_id: &str, model_id: &str) {
     let listener = TcpListener::bind(listen).unwrap_or_else(|e| {
         eprintln!("Failed to bind {listen}: {e}");
         std::process::exit(1);
     });
-    eprintln!("vecwarp consumer listening on {listen} (R^{in_dim} -> R^{out_dim})");
-    let adapter = std::sync::Arc::new(ProjectionAdapter::deterministic(in_dim, out_dim));
+    eprintln!(
+        "vecwarp consumer listening on {listen} (R^{} -> R^{}, adapter={:?})",
+        adapter.in_dim, adapter.out_dim, adapter.adapter_id
+    );
+    let adapter = std::sync::Arc::new(adapter);
     for stream in listener.incoming().flatten() {
         let ad = std::sync::Arc::clone(&adapter);
         let nid = node_id.to_string();
@@ -93,6 +102,7 @@ fn run_bench(addr: &str, dim: usize, count: usize) {
                 shape: vec![1, dim],
                 dtype: "f32".to_string(),
                 model_id: "model-a-embed".to_string(),
+                adapter_id: None,
                 vector_clock: clock.clone(),
             },
             data: sample.clone(),
@@ -139,11 +149,20 @@ fn main() {
     match sub {
         "consumer" => {
             let listen = flag_val(&args, "--listen", "127.0.0.1:9090");
-            let in_dim: usize = flag_val(&args, "--in-dim", "768").parse().unwrap_or(768);
-            let out_dim: usize = flag_val(&args, "--out-dim", "384").parse().unwrap_or(384);
             let node_id = flag_val(&args, "--node-id", "node-b");
             let model_id = flag_val(&args, "--model-id", "model-b-proj");
-            run_consumer(&listen, in_dim, out_dim, &node_id, &model_id);
+            let adapter_path = flag_val(&args, "--adapter", "");
+            let adapter = if adapter_path.is_empty() {
+                let in_dim: usize = flag_val(&args, "--in-dim", "768").parse().unwrap_or(768);
+                let out_dim: usize = flag_val(&args, "--out-dim", "384").parse().unwrap_or(384);
+                ProjectionAdapter::deterministic(in_dim, out_dim)
+            } else {
+                ProjectionAdapter::from_file(Path::new(&adapter_path)).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                })
+            };
+            run_consumer(&listen, adapter, &node_id, &model_id);
         }
         "bench" => {
             let addr = flag_val(&args, "--addr", "127.0.0.1:9090");
@@ -172,6 +191,7 @@ mod tests {
                 shape: vec![1, 4],
                 dtype: "f32".to_string(),
                 model_id: "embed-a".to_string(),
+                adapter_id: None,
                 vector_clock: clock.clone(),
             },
             data: vec![0.1, -0.2, 0.3, 0.4],
@@ -188,10 +208,18 @@ mod tests {
 
         // Projection & vector clock merge
         let adapter = ProjectionAdapter::deterministic(4, 2);
-        let out = adapter.project_l2(&frame.data).unwrap();
+        let out = adapter.project_l2(&frame.data, "embed-a").unwrap();
         assert_eq!(out.len(), 2);
         let norm: f32 = out.iter().map(|v| v * v).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-4);
+
+        // Provenance mismatch must fail closed when adapter specifies src_model_id
+        let strict_adapter = ProjectionAdapter {
+            src_model_id: Some("model-a".to_string()),
+            ..adapter
+        };
+        assert!(strict_adapter.project_l2(&frame.data, "wrong-model").is_err());
+        assert!(strict_adapter.project_l2(&frame.data, "model-a").is_ok());
 
         let mut local = BTreeMap::new();
         merge_and_tick_clock(&mut local, &clock, "node-b");

@@ -27,12 +27,19 @@
 ```bash
 cargo build --release
 
-# Terminal 1: start consumer node (projects 768-D -> 384-D, L2-normalized)
-./target/release/vecwarp consumer --listen 127.0.0.1:9090 --in-dim 768 --out-dim 384
+# Terminal 1: start consumer node with a trained alignment adapter (or synthetic --in-dim/--out-dim)
+./target/release/vecwarp consumer --listen 127.0.0.1:9090 --adapter adapter.json
 
 # Terminal 2: stream 100 raw f32 tensors and compare VW01 bytes vs JSON float array
 ./target/release/vecwarp bench --addr 127.0.0.1:9090 --dim 768 --count 100
 ```
+
+### Fit a Linear Alignment Adapter (`scripts/fit_adapter.py`)
+Train a ridge-regression projection matrix from paired anchor embeddings (`Model A` → `Model B`) and measure held-out cosine similarity:
+```bash
+python scripts/fit_adapter.py --pairs pairs.json --out adapter.json --src-model model-a-embed --dst-model model-b-proj
+```
+When `--adapter adapter.json` is loaded, `vecwarp consumer` **fails closed** if an incoming tensor's `model_id` does not match `src_model_id`.
 
 ### Docker
 ```bash
