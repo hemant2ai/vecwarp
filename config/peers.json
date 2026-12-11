@@ -1,0 +1,23 @@
+{
+  "wire_protocol": "VW01",
+  "nodes": [
+    {
+      "node_id": "node-a",
+      "role": "producer",
+      "model_id": "model-a-embed",
+      "out_dim": 768
+    },
+    {
+      "node_id": "node-b",
+      "role": "consumer",
+      "listen": "127.0.0.1:9090",
+      "model_id": "model-b-proj",
+      "in_dim": 768,
+      "out_dim": 384
+    }
+  ],
+  "limits": {
+    "max_header_bytes": 16384,
+    "max_payload_bytes": 67108864
+  }
+}
