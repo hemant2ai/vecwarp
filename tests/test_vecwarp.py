@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import fit_adapter  # noqa: E402
 import bench_harness  # noqa: E402
+import otel  # noqa: E402
 import vw01_client  # noqa: E402
 
 VECWARP_BIN = os.environ.get("VECWARP_BIN")
@@ -46,6 +47,20 @@ class TestVecwarpProtocol(unittest.TestCase):
                 capture_output=True,
             )
             self.assertTrue(out_path.exists())
+
+            # Verify OTLP JSON span emission via OTEL_LOCAL_LOG
+            otel_path = Path(tmp) / "otel.jsonl"
+            prev = os.environ.get("OTEL_LOCAL_LOG")
+            os.environ["OTEL_LOCAL_LOG"] = str(otel_path)
+            try:
+                self.assertTrue(otel.emit_span("vecwarp", "vecwarp.unit", {"heldout_cosine": adapter["heldout_cosine"]}))
+            finally:
+                if prev is None:
+                    os.environ.pop("OTEL_LOCAL_LOG", None)
+                else:
+                    os.environ["OTEL_LOCAL_LOG"] = prev
+            span_doc = json.loads(otel_path.read_text(encoding="utf-8").splitlines()[0])
+            self.assertEqual(span_doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"], "vecwarp.unit")
 
     @unittest.skipUnless(VECWARP_BIN, "Set VECWARP_BIN to run live TCP binary tensor streaming tests")
     def test_live_tcp_tensor_projection_and_wire_savings(self) -> None:

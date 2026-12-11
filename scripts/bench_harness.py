@@ -9,6 +9,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import otel
+
 
 def read_rss_kb(pid: int) -> int | None:
     status_file = Path(f"/proc/{pid}/status")
@@ -50,6 +52,22 @@ def run_benchmark(
         stats["throughput_tensors_per_sec"] = round(count / wall_s, 1)
         stats["consumer_rss_kb"] = read_rss_kb(consumer.pid)
         stats["wire_ratio_vs_json"] = round(stats["vw01_wire_bytes"] / max(1, stats["json_equiv_bytes"]), 3)
+
+        ok = stats["vw01_wire_bytes"] < stats["json_equiv_bytes"] * 0.65 and stats["p95_us"] <= max_p95_us
+        otel.emit_span(
+            "vecwarp",
+            "vecwarp.bench",
+            {
+                "count": count,
+                "dim": dim,
+                "p50_us": stats["p50_us"],
+                "p95_us": stats["p95_us"],
+                "throughput_tensors_per_sec": stats["throughput_tensors_per_sec"],
+                "wire_ratio_vs_json": stats["wire_ratio_vs_json"],
+            },
+            ok=ok,
+            duration_ns=int(wall_s * 1_000_000_000),
+        )
 
         if stats["vw01_wire_bytes"] >= stats["json_equiv_bytes"] * 0.65:
             raise AssertionError(f"Wire efficiency regression: {stats}")
