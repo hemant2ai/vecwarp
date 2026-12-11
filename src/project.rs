@@ -48,6 +48,11 @@ impl ProjectionAdapter {
         }
     }
 
+    pub fn with_src_model_id(mut self, src: &str) -> Self {
+        self.src_model_id = Some(src.to_string());
+        self
+    }
+
     pub fn from_file(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path).map_err(|e| format!("Failed reading adapter: {e}"))?;
         let af: AdapterFile =

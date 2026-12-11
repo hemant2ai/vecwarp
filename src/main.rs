@@ -214,10 +214,7 @@ mod tests {
         assert!((norm - 1.0).abs() < 1e-4);
 
         // Provenance mismatch must fail closed when adapter specifies src_model_id
-        let strict_adapter = ProjectionAdapter {
-            src_model_id: Some("model-a".to_string()),
-            ..adapter
-        };
+        let strict_adapter = adapter.with_src_model_id("model-a");
         assert!(strict_adapter.project_l2(&frame.data, "wrong-model").is_err());
         assert!(strict_adapter.project_l2(&frame.data, "model-a").is_ok());
 
