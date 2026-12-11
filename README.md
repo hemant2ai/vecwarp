@@ -1,9 +1,17 @@
-# vecwarp — Binary Tensor-Streaming Wire Protocol in Rust
+# vecwarp — Binary Tensor-Streaming Protocol (`VW01`) in Rust
 
 [![CI](https://github.com/hemant2ai/vecwarp/actions/workflows/ci.yml/badge.svg)](https://github.com/hemant2ai/vecwarp/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-**`vecwarp` streams raw `f32` embedding tensors between producer and consumer nodes over TCP using a compact binary wire frame (`VW01`), Lamport vector clocks, and a linear dimension projection adapter (`R^d_in → R^d_out`)—skipping JSON/text serialization of float arrays.**
+**`vecwarp` (`hemant2ai/vecwarp`) is a binary tensor-streaming wire protocol (`VW01`) and linear projection node in Rust with Lamport vector clocks and cross-language Python/Rust interoperability.**
+
+---
+
+## Name Disambiguation
+`hemant2ai/vecwarp` is **not**:
+- **AFNI `Vecwarp`** (a 3-vector spatial transformation tool for brain imaging)
+- **`WarpSearch`** (a vector search benchmark engine)
+- **`WARP`** (SIGIR 2025 multi-vector retrieval engine)
 
 ---
 
@@ -17,6 +25,7 @@
 ```
 
 - **Fail-Closed Framing:** Rejects bad magic, oversized headers (`> 16 KiB`), oversized payloads (`> 64 MiB`), and shape/element-count mismatches (`src/frame.rs`).
+- **Cross-Language Reference:** Verified between Rust (`src/frame.rs`) and an independent Python `VW01` codec ([`scripts/vw01_client.py`](scripts/vw01_client.py)) in CI.
 - **Causal Ordering:** Merges and increments per-node `vector_clock` counters on each hop.
 - **Peer Config:** Reference topology in [`config/peers.json`](config/peers.json).
 
@@ -27,19 +36,18 @@
 ```bash
 cargo build --release
 
-# Terminal 1: start consumer node with a trained alignment adapter (or synthetic --in-dim/--out-dim)
-./target/release/vecwarp consumer --listen 127.0.0.1:9090 --adapter adapter.json
+# Terminal 1: start consumer node (with --adapter adapter.json or synthetic --in-dim/--out-dim)
+./target/release/vecwarp consumer --listen 127.0.0.1:9090 --in-dim 768 --out-dim 384
 
-# Terminal 2: stream 100 raw f32 tensors and compare VW01 bytes vs JSON float array
+# Terminal 2: stream 100 raw f32 tensors and measure latency + VW01 wire bytes
 ./target/release/vecwarp bench --addr 127.0.0.1:9090 --dim 768 --count 100
 ```
 
-### Fit a Linear Alignment Adapter (`scripts/fit_adapter.py`)
-Train a ridge-regression projection matrix from paired anchor embeddings (`Model A` → `Model B`) and measure held-out cosine similarity:
+### Fit a Linear Projection Adapter (`scripts/fit_adapter.py`)
 ```bash
 python scripts/fit_adapter.py --pairs pairs.json --out adapter.json --src-model model-a-embed --dst-model model-b-proj
 ```
-When `--adapter adapter.json` is loaded, `vecwarp consumer` **fails closed** if an incoming tensor's `model_id` does not match `src_model_id`.
+When `--adapter adapter.json` is loaded, `vecwarp consumer` fails closed if an incoming tensor's `model_id` does not match `src_model_id`.
 
 ### Docker
 ```bash
@@ -49,9 +57,13 @@ docker run -p 9090:9090 vecwarp
 
 ---
 
-## Known Limits & Scope
-- **Systems PoC, not a trained semantic aligner:** `ProjectionAdapter` performs a deterministic linear dimension projection (`R^d_A → R^d_B`) for transport and latency benchmarking. Transferring meaning between two *different* foundation models requires training projection weights on aligned pairs.
-- **No TLS or auth in v0.1:** Intended for localhost / trusted VPC benchmarking; wrap with mTLS/WireGuard for untrusted networks.
+## Threat Model & Deployment Topology
+- **Network Trust Assumption:** `v0.1` has no built-in TLS, authentication, or frame MACs. On an untrusted network, an attacker can **read raw tensors**, **inject frames**, or **replay vector clocks**.
+- **Recommended Deployment:** Run on `127.0.0.1` (localhost) or behind a **WireGuard / mTLS sidecar** in production VPCs.
+
+## Known Limits & Benchmark Scope
+- **JSON is only a text baseline:** `vecwarp bench` currently compares `VW01` against JSON-encoded float arrays; benchmarking `VW01` against **Apache Arrow Flight, gRPC/Protobuf, and FlatBuffers** on identical hardware is the next milestone.
+- **Transport benchmark vs. semantic alignment:** Without `--adapter`, `ProjectionAdapter::deterministic` is a synthetic linear dimension projection for transport benchmarking—not a trained semantic alignment layer.
 
 ## Run Tests
 ```bash

@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import fit_adapter  # noqa: E402
+import vw01_client  # noqa: E402
 
 VECWARP_BIN = os.environ.get("VECWARP_BIN")
 
@@ -64,6 +66,15 @@ class TestVecwarpProtocol(unittest.TestCase):
             self.assertEqual(stats["out_shape"], [1, 384])
             # Raw little-endian f32 frame must be substantially smaller than JSON float array
             self.assertLess(stats["vw01_wire_bytes"], stats["json_equiv_bytes"])
+
+            # Cross-language interop: independent Python VW01 client talking to Rust consumer
+            with socket.create_connection(("127.0.0.1", 19090), timeout=3) as sock:
+                frame = vw01_client.encode_vw01([1, 768], [0.1] * 768, "model-a-embed", {"py-client": 1})
+                sock.sendall(frame)
+                hdr, vec = vw01_client.read_vw01(sock)
+                self.assertEqual(hdr["shape"], [1, 384])
+                self.assertEqual(len(vec), 384)
+                self.assertEqual(hdr["vector_clock"]["py-client"], 1)
         finally:
             consumer.terminate()
             consumer.wait(timeout=3)
