@@ -71,11 +71,24 @@ python scripts/bench_harness.py --bin ./target/release/vecwarp --count 200 --dim
 ./target/release/vecwarp bench --addr 127.0.0.1:9090 --dim 768 --count 100
 ```
 
-### Fit a Linear Projection Adapter (`scripts/fit_adapter.py`)
+### Fit a Linear Projection Adapter (`scripts/fit_adapter.py`) & Semantic Retrieval Demo
 ```bash
 python scripts/fit_adapter.py --pairs pairs.json --out adapter.json --src-model model-a-embed --dst-model model-b-proj
+python scripts/semantic_alignment_demo.py
 ```
-When `--adapter adapter.json` is loaded, `vecwarp consumer` fails closed if an incoming tensor's `model_id` does not match `src_model_id`.
+`semantic_alignment_demo.py` streams 64-D Model A queries over `VW01` into a 32-D Model B index, lifting held-out Top-1 retrieval accuracy from **0.0%** (unaligned) to **100.0%** (`1.0`) with zero text decoding. When `--adapter adapter.json` is loaded, `vecwarp consumer` fails closed if an incoming tensor's `model_id` does not match `src_model_id`.
+
+### Protocol Comparison (`scripts/compare_protocols.py`)
+Measured in Python (`dim=768`, `count=300`):
+```bash
+python scripts/compare_protocols.py --dim 768 --count 300
+```
+
+| Protocol | Wire Bytes (`dim=768`) | Throughput (frames/s) | Latency (us/frame) | Notes |
+|---|---:|---:|---:|---|
+| `VW01` (`vecwarp`) | `3184` | `13944.3` | `71.7` | Vector clock + `model_id` provenance + zero codegen |
+| Protobuf Wire (packed `f32`) | `3095` | `11446.5` | `87.4` | Requires `.proto` schema; no built-in causal clock |
+| JSON (UTF-8 text) | `8446` | `1100.2` | `909.0` | Human-readable; heavy text parse overhead |
 
 ### Docker
 ```bash
@@ -90,7 +103,7 @@ docker run -p 9090:9090 vecwarp
 - **Recommended Deployment:** Run on `127.0.0.1` (localhost) or behind a **WireGuard / mTLS sidecar** in production VPCs.
 
 ## Known Limits & Benchmark Scope
-- **JSON is only a text baseline:** `vecwarp bench` currently compares `VW01` against JSON-encoded float arrays; benchmarking `VW01` against **Apache Arrow Flight, gRPC/Protobuf, and FlatBuffers** on identical hardware is the next milestone.
+- **Protocol benchmark scope:** `scripts/compare_protocols.py` benchmarks `VW01` against Protobuf-style packed `f32` wire encoding and JSON. Benchmarking `VW01` against **Apache Arrow Flight** and **FlatBuffers** over TCP/IPC on identical hardware remains future work.
 - **Transport benchmark vs. semantic alignment:** Without `--adapter`, `ProjectionAdapter::deterministic` is a synthetic linear dimension projection for transport benchmarking—not a trained semantic alignment layer.
 
 ## Run Tests

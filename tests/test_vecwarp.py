@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import fit_adapter  # noqa: E402
 import bench_harness  # noqa: E402
+import compare_protocols  # noqa: E402
 import otel  # noqa: E402
+import semantic_alignment_demo  # noqa: E402
 import vw01_client  # noqa: E402
 
 VECWARP_BIN = os.environ.get("VECWARP_BIN")
@@ -99,6 +101,15 @@ class TestVecwarpProtocol(unittest.TestCase):
         report = bench_harness.run_benchmark(VECWARP_BIN, addr="127.0.0.1:19092", count=100)
         self.assertGreater(report["throughput_tensors_per_sec"], 100.0)
         self.assertLess(report["wire_ratio_vs_json"], 0.65)
+
+    def test_protocol_comparison_and_semantic_retrieval(self) -> None:
+        cmp = compare_protocols.run_comparison(dim=128, count=50)
+        by_name = {p["name"]: p for p in cmp["protocols"]}
+        self.assertLess(by_name["VW01 (vecwarp)"]["wire_bytes"], by_name["JSON (UTF-8 text)"]["wire_bytes"])
+
+        demo = semantic_alignment_demo.run_demo(src_dim=64, dst_dim=32, anchors=32, queries=12)
+        self.assertGreater(demo["aligned_vw01_top1_acc"], demo["unaligned_top1_acc"])
+        self.assertGreaterEqual(demo["aligned_vw01_top1_acc"], 0.9)
 
 
 if __name__ == "__main__":
